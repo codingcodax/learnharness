@@ -1,0 +1,39 @@
+# Keep learning data and credentials out of the build context entirely.
+data/
+.fresh-data/
+auth.json*
+*-credentials.json*
+*.tmp-*
+.env*
+!.env.example
+.memory/
+real-data-extraction/
+learnharness-backup/
+.cloudflared/
+*.tar
+*.tar.gz
+
+# Local compose overrides may carry real hosts/tokens; never send them to a build.
+docker-compose.override.*
+compose.override.*
+
+# Rebuilt inside the image.
+node_modules/
+**/node_modules/
+.next/
+dist/
+core-plugins/
+.core-plugins-*/
+public/plugin-authoring/
+plugins/*/dist/
+plugins/*/.sdk/
+*.tsbuildinfo
+
+# Not needed by the build.
+.git/
+.github/
+*.log
+.DS_Store
+Dockerfile
+compose.yaml
+.dockerignore
