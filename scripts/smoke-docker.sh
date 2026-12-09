@@ -561,4 +561,114 @@ else
 	fi
 fi
 
+# --- Gate 11: ChatGPT paste-back callback (web sign-in) ---------------------
+# POST /api/subscriptions {providerId:"chatgpt",op:"login"} (same-origin +
+# x-learnharness-subscriptions: 1) starts a pending sign-in and returns only a
+# one-use browserAction path — never the auth.openai.com URL. The pasted
+# callback (op:"callback") runs the listener's own state/origin/one-time
+# checks: a wrong-state paste is rejected without consuming the attempt and
+# without echoing the pasted address in the response or the container logs.
+GATE11_OK=1
+SENTINEL="lh-smoke-sentinel-9c41wrongstate"
+SUBS_HEADERS=(-H "Host: $ALLOWED_HOST" -H "Origin: http://${ALLOWED_HOST}" -H 'Sec-Fetch-Site: same-origin' -H 'X-Forwarded-Proto: http' -H 'x-learnharness-subscriptions: 1' -H 'Content-Type: application/json')
+
+CODE_SUB_LOGIN="$(http_code -X POST "${SUBS_HEADERS[@]}" --data '{"providerId":"chatgpt","op":"login"}' "$BASE/api/subscriptions")"
+LOGIN_BODY="$(cat "$WORK_TMP/body" 2>/dev/null)"
+BROWSER_ACTION="$(printf '%s' "$LOGIN_BODY" | sed -n 's/.*"browserAction"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
+if [ "$CODE_SUB_LOGIN" != "200" ] || ! printf '%s' "$LOGIN_BODY" | grep -Eq '"pending"[[:space:]]*:[[:space:]]*true' || \
+	[ -z "$BROWSER_ACTION" ] || printf '%s' "$LOGIN_BODY" | grep -q 'auth.openai.com'; then
+	GATE11_OK=0
+	note "chatgpt login -> $CODE_SUB_LOGIN browserAction='$BROWSER_ACTION' body: $(printf '%s' "$LOGIN_BODY" | head -c 300)"
+else
+	note "chatgpt login pending + browserAction present, no auth.openai.com in body"
+fi
+
+# Redeem the one-use browserAction (same-origin navigation) and parse the
+# provider redirect target: redirect_uri gives the listener origin+path the
+# paste must match, state is the expected state. Optional subcheck below;
+# without a parse, the wrong-state probe still runs (origin mismatch rejects
+# with the same generic error) but the valid-state probe is skipped.
+BA_PARSED=0
+REDIR_URI=""
+EXPECTED_STATE=""
+if [ -n "$BROWSER_ACTION" ]; then
+	BA_CODE="$(curl -sS -o "$WORK_TMP/body" -D "$WORK_TMP/ba.headers" -w '%{http_code}' --max-time 15 \
+		-H "Host: $ALLOWED_HOST" -H 'Sec-Fetch-Site: same-origin' \
+		"$BASE$BROWSER_ACTION" 2>"$WORK_TMP/curl.err")" || BA_CODE="000"
+	LOCATION="$(grep -i '^location:' "$WORK_TMP/ba.headers" 2>/dev/null | head -n 1 | tr -d '\r' | sed 's/^[^:]*:[[:space:]]*//')"
+	REDIR_ENC="$(printf '%s' "$LOCATION" | sed -n 's/.*[?&]redirect_uri=\([^&]*\).*/\1/p')"
+	EXPECTED_STATE="$(printf '%s' "$LOCATION" | sed -n 's/.*[?&]state=\([^&]*\).*/\1/p')"
+	if [ -n "$REDIR_ENC" ]; then
+		REDIR_URI="$(printf '%b' "$(printf '%s' "$REDIR_ENC" | sed 's/%/\\x/g')")"
+	fi
+	if [ "$BA_CODE" = "303" ] && [ -n "$REDIR_URI" ] && [ -n "$EXPECTED_STATE" ]; then
+		BA_PARSED=1
+		note "browserAction -> 303; parsed redirect_uri + state from Location (values not printed)"
+	else
+		note "browserAction redirect parse unavailable (code=$BA_CODE); valid-state subcheck will be skipped"
+	fi
+fi
+
+WRONG_URL="${REDIR_URI:-http://127.0.0.1:1455/auth/callback}?state=${SENTINEL}&code=${SENTINEL}code"
+CODE_WRONG="$(http_code -X POST "${SUBS_HEADERS[@]}" --data "{\"providerId\":\"chatgpt\",\"op\":\"callback\",\"url\":\"$WRONG_URL\"}" "$BASE/api/subscriptions")"
+WRONG_BODY="$(head -c 300 "$WORK_TMP/body" 2>/dev/null)"
+if [ "$CODE_WRONG" != "200" ] || ! printf '%s' "$WRONG_BODY" | grep -q 'not from this ChatGPT sign-in' || \
+	printf '%s' "$WRONG_BODY" | grep -q "$SENTINEL"; then
+	GATE11_OK=0
+	note "wrong-state callback -> $CODE_WRONG (want 200 + 'not from this ChatGPT sign-in', no sentinel in body); body: $WRONG_BODY"
+else
+	note "wrong-state callback -> 200 'not from this ChatGPT sign-in', sentinel absent from body"
+fi
+if docker logs "$CONTAINER" 2>&1 | grep -q "$SENTINEL"; then
+	GATE11_OK=0
+	note "sentinel leaked into container logs after wrong-state callback"
+fi
+
+OVERSIZE_URL="$(head -c 4097 /dev/zero | tr '\0' 'x')"
+for URL_FIELD in "\"$OVERSIZE_URL\"" "7"; do
+	CODE_CB="$(http_code -X POST "${SUBS_HEADERS[@]}" --data "{\"providerId\":\"chatgpt\",\"op\":\"callback\",\"url\":$URL_FIELD}" "$BASE/api/subscriptions")"
+	CB_BODY="$(head -c 300 "$WORK_TMP/body" 2>/dev/null)"
+	if [ "$CODE_CB" != "200" ] || ! printf '%s' "$CB_BODY" | grep -q 'Unsupported ChatGPT control'; then
+		GATE11_OK=0
+		note "callback url=${URL_FIELD:0:12}... -> $CODE_CB (want 200 + Unsupported ChatGPT control); body: $CB_BODY"
+	fi
+done
+note "oversize (4097 chars) and non-string callback urls -> Unsupported ChatGPT control"
+
+CODE_BADOP="$(http_code -X POST "${SUBS_HEADERS[@]}" --data '{"providerId":"chatgpt","op":"lh-smoke-bogus"}' "$BASE/api/subscriptions")"
+BADOP_BODY="$(head -c 300 "$WORK_TMP/body" 2>/dev/null)"
+if [ "$CODE_BADOP" != "400" ]; then
+	GATE11_OK=0
+	note "unknown op -> $CODE_BADOP (want 400); body: $BADOP_BODY"
+else
+	note "unknown op -> 400"
+fi
+
+if [ "$BA_PARSED" = "1" ]; then
+	VALID_URL="${REDIR_URI}?state=${EXPECTED_STATE}&error=access_denied"
+	CODE_VALID="$(http_code -X POST "${SUBS_HEADERS[@]}" --data "{\"providerId\":\"chatgpt\",\"op\":\"callback\",\"url\":\"$VALID_URL\"}" "$BASE/api/subscriptions")"
+	VALID_BODY="$(head -c 300 "$WORK_TMP/body" 2>/dev/null)"
+	if [ "$CODE_VALID" != "200" ] || ! printf '%s' "$VALID_BODY" | grep -q 'ChatGPT sign-in cancelled'; then
+		GATE11_OK=0
+		note "valid-state error=access_denied callback -> $CODE_VALID (want 200 + ChatGPT sign-in cancelled); body: $VALID_BODY"
+	else
+		note "valid-state error=access_denied callback consumed the attempt -> ChatGPT sign-in cancelled"
+	fi
+else
+	note "valid-state error=access_denied subcheck skipped (browserAction redirect parse unavailable)"
+fi
+
+CODE_CANCEL="$(http_code -X POST "${SUBS_HEADERS[@]}" --data '{"providerId":"chatgpt","op":"cancel"}' "$BASE/api/subscriptions")"
+note "cleanup cancel -> $CODE_CANCEL"
+if [ "$CODE_CANCEL" != "200" ]; then
+	GATE11_OK=0
+	note "cleanup cancel body: $(head -c 300 "$WORK_TMP/body" 2>/dev/null)"
+fi
+
+if [ "$GATE11_OK" = "1" ]; then
+	pass 11 "chatgpt paste-back: login pending + browserAction (no auth.openai.com in body), wrong-state rejected with no sentinel in body/logs, oversize/non-string Unsupported, unknown op 400, cleanup cancel"
+else
+	fail 11 "chatgpt paste-back subcheck(s) failed (see notes above)"
+fi
+
 summary_and_exit
