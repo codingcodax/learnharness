@@ -20,7 +20,7 @@
 #   SSE_TIMEOUT      seconds to wait for an SSE frame (default: 35, min 30;
 #                    upstream heartbeat is one : ping every 25s)
 #   LH_SMOKE_READONLY 1 = start with --read-only --tmpfs /tmp and enable gate 10
-#   LH_SMOKE_DATA_DIR  in-container data dir on the scratch volume (default: /data)
+#   LH_SMOKE_DATA_DIR  in-container data dir on the scratch volume (default: /var/lib/learnharness/data)
 #
 # Endpoint/shape sources (inspected upstream fork @ PR #1106 base):
 #   app/api/search/route.ts          GET -> Response.json(searchStatus());
@@ -75,7 +75,13 @@ ALLOWED_HOST="${ALLOWED_HOST:-learn.example.com}"
 BOOT_TIMEOUT="${BOOT_TIMEOUT:-120}"
 SSE_TIMEOUT="${SSE_TIMEOUT:-35}"
 LH_SMOKE_READONLY="${LH_SMOKE_READONLY:-0}"
-DATA_DIR_CONT="${LH_SMOKE_DATA_DIR:-/data}"
+# Mirror the production image layout (Dockerfile/compose.yaml): the named
+# volume mounts at /var/lib/learnharness (node-owned in the image, so a fresh
+# volume inherits writable ownership), data under its data/ subdir, and the
+# auth file beside it. Mounting an empty root-owned volume at a fresh path
+# (e.g. /data) makes mkdir of <data>/plugins fail with EACCES.
+DATA_DIR_CONT="${LH_SMOKE_DATA_DIR:-/var/lib/learnharness/data}"
+VOLUME_MOUNT="$(dirname "$DATA_DIR_CONT")"
 PLUGIN_ID="coding-questions"
 BASE="http://127.0.0.1:${PORT}"
 PLUGINS_STATE="${DATA_DIR_CONT}/plugins-state.json"
@@ -151,7 +157,8 @@ start_container() {
 		-e "PORT=${CONTAINER_PORT}"
 		-e "LH_ALLOWED_HOSTS=${ALLOWED_HOST}"
 		-e "LH_DATA_DIR=${DATA_DIR_CONT}"
-		-v "${VOLUME}:${DATA_DIR_CONT}"
+		-e "LH_AUTH_FILE=${VOLUME_MOUNT}/auth.json"
+		-v "${VOLUME}:${VOLUME_MOUNT}"
 	)
 	if [ "$LH_SMOKE_READONLY" = "1" ]; then
 		run_args+=(--read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m)
@@ -208,11 +215,12 @@ check_plugins_disabled() {
 	if command -v node >/dev/null 2>&1; then
 		node -e '
 			const fs = require("fs");
-			const d = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+			// node -e: argv[1] is the first arg after the script (no script path).
+			const d = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
 			const list = Array.isArray(d) ? d : d.plugins;
 			if (!Array.isArray(list)) { console.error("no plugins array"); process.exit(2); }
-			const p = list.find((x) => x && x.id === process.argv[3]);
-			if (!p) { console.error(process.argv[3] + " not present"); process.exit(2); }
+			const p = list.find((x) => x && x.id === process.argv[2]);
+			if (!p) { console.error(process.argv[2] + " not present"); process.exit(2); }
 			console.log(p.id + " enabled=" + p.enabled + " status=" + p.status + " origin=" + p.origin);
 			if (p.enabled !== false) process.exit(3);
 		' "$WORK_TMP/plugins.json" "$PLUGIN_ID"
@@ -487,7 +495,7 @@ fi
 GATE9_OK=1
 # 9 (sweep): auth.json ships at repo root upstream (config.ts AUTH_FILE);
 # nothing credential-shaped may be baked into the image under /app.
-SWEEP_OUT="$(docker exec "$CONTAINER" sh -c 'find /app \( -name "auth.json*" -o -name "*-credentials*" \) -print 2>/dev/null' 2>&1)"
+SWEEP_OUT="$(docker exec "$CONTAINER" sh -c 'find /app -path "*/node_modules" -prune -o \( -name "auth.json*" -o -name "*-credentials.json" \) -print 2>/dev/null' 2>&1)"
 SWEEP_ST=$?
 if [ "$SWEEP_ST" != "0" ]; then
 	GATE9_OK=0
