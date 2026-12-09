@@ -50,6 +50,40 @@ function registerController(id: symbol, controller: { primary: boolean; toggle: 
 	};
 }
 
+/** Duck-typed DOMException name; Safari/WebKit DOMExceptions may fail instanceof checks. */
+function errorName(error: unknown): string | null {
+	if (!error || typeof error !== "object" || !("name" in error)) return null;
+	const name = (error as { name: unknown }).name;
+	return typeof name === "string" && name ? name : null;
+}
+
+/** Duck-typed error message, for errors that are not reliable Error instances. */
+function errorMessageText(error: unknown): string | null {
+	if (!error || typeof error !== "object" || !("message" in error)) return null;
+	const message = (error as { message: unknown }).message;
+	return typeof message === "string" && message ? message : null;
+}
+
+/** Phase-tagged microphone failure preserving the DOMException name. */
+function microphoneErrorMessage(error: unknown): string {
+	const name = errorName(error);
+	if (name === "NotAllowedError" || name === "SecurityError") return `Microphone: Microphone permission denied (${name})`;
+	if (name === "NotFoundError") return `Microphone: No microphone found or blocked by OS/browser settings; check system microphone permission (${name})`;
+	const message = errorMessageText(error);
+	if (name && message && message !== name) return `Microphone: ${message} (${name})`;
+	if (name) return `Microphone: ${name}`;
+	return `Microphone: ${message ?? "Dictation unavailable"}`;
+}
+
+/** Phase-tagged audio graph/worklet failure preserving the DOMException name. */
+function workletErrorMessage(error: unknown): string {
+	const name = errorName(error);
+	const message = errorMessageText(error);
+	if (name && message && message !== name) return `Audio worklet: ${message} (${name})`;
+	if (name) return `Audio worklet: ${name}`;
+	return `Audio worklet: ${message ?? "Dictation unavailable"}`;
+}
+
 let sharedCtx: AudioContext | null = null;
 let workletModule: Promise<void> | null = null;
 function ensureAudioGraph(): { ctx: AudioContext; module: Promise<void> } {
@@ -269,25 +303,41 @@ export function useDictation({ append, destination = "primary", disabled = false
 			}, error => {
 				if (gen === genRef.current) cleanup(error instanceof DictationTransportError ? error.transcript : "", { error });
 			});
-			const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+			let stream: MediaStream;
+			try {
+				try {
+					stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+				} catch (error) {
+					if (gen !== genRef.current) throw error;
+					const name = errorName(error);
+					if (name !== "NotFoundError" && name !== "OverconstrainedError") throw error;
+					stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+				}
+			} catch (error) {
+				throw new Error(microphoneErrorMessage(error));
+			}
 			if (gen !== genRef.current) { for (const track of stream.getTracks()) track.stop(); return; }
 			streamRef.current = stream;
-			const { ctx, module } = ensureAudioGraph();
-			await module;
-			if (ctx.state === "suspended") await ctx.resume();
-			if (gen !== genRef.current) return;
-			const worklet = new AudioWorkletNode(ctx, "pcm-capture");
-			workletRef.current = worklet;
-			worklet.port.onmessage = (event) => {
+			try {
+				const { ctx, module } = ensureAudioGraph();
+				await module;
+				if (ctx.state === "suspended") await ctx.resume();
 				if (gen !== genRef.current) return;
-				const msg = event.data as { type: string; rms?: number; buffer?: Int16Array | ArrayBuffer };
-				if (msg.type === "flushed") flushRef.current?.();
-				else if (msg.type === "level") levelRef.current = msg.rms ?? 0;
-				else if (msg.type === "audio" && msg.buffer) session.push(msg.buffer instanceof Int16Array ? msg.buffer : new Int16Array(msg.buffer));
-			};
-			const source = ctx.createMediaStreamSource(stream);
-			sourceRef.current = source;
-			source.connect(worklet); worklet.connect(ctx.destination);
+				const worklet = new AudioWorkletNode(ctx, "pcm-capture");
+				workletRef.current = worklet;
+				worklet.port.onmessage = (event) => {
+					if (gen !== genRef.current) return;
+					const msg = event.data as { type: string; rms?: number; buffer?: Int16Array | ArrayBuffer };
+					if (msg.type === "flushed") flushRef.current?.();
+					else if (msg.type === "level") levelRef.current = msg.rms ?? 0;
+					else if (msg.type === "audio" && msg.buffer) session.push(msg.buffer instanceof Int16Array ? msg.buffer : new Int16Array(msg.buffer));
+				};
+				const source = ctx.createMediaStreamSource(stream);
+				sourceRef.current = source;
+				source.connect(worklet); worklet.connect(ctx.destination);
+			} catch (error) {
+				throw new Error(workletErrorMessage(error));
+			}
 			session.connect();
 		} catch (error) {
 			if (gen !== genRef.current) return;
@@ -297,8 +347,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 				cleanup("", { error }, false);
 				return;
 			}
-			const message = error instanceof DOMException && (error.name === "NotAllowedError" || error.name === "SecurityError")
-				? "Microphone permission denied" : error instanceof Error ? error.message : "Dictation unavailable";
+			const message = error instanceof Error ? error.message : "Dictation unavailable";
 			cleanup("", { error: new Error(message) });
 		}
 	}, [confirmRecordingConfig, cleanup, owner, primary, setPhase, stop]);

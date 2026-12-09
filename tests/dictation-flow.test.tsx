@@ -34,9 +34,10 @@ class Socket extends EventTarget {
 }
 
 class AudioGraph {
+	static addModuleImpl: () => Promise<void> = async () => {};
 	state = "running";
 	destination = {};
-	audioWorklet = { addModule: async () => {} };
+	audioWorklet = { addModule: async () => AudioGraph.addModuleImpl() };
 	createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
 }
 class Worklet {
@@ -66,6 +67,8 @@ async function fixture(language: "pl" | "en" = "pl", delayedRead?: Promise<Respo
 		nextRead: undefined as Promise<Response> | undefined,
 		nextWrite: undefined as Promise<Response> | undefined,
 		nextMic: undefined as Promise<{ getTracks: () => { stop: () => void }[] }> | undefined,
+		micCalls: [] as unknown[],
+		micErrors: [] as unknown[],
 		readFails: false,
 		deepgramReady: true,
 		readCacheModes: [] as RequestCache[],
@@ -81,11 +84,14 @@ async function fixture(language: "pl" | "en" = "pl", delayedRead?: Promise<Respo
 	let initialRead = delayedRead;
 	if (initialRead) void initialRead.then(() => { initialRead = undefined; });
 	Socket.all = [];
+	AudioGraph.addModuleImpl = async () => {};
 	const previous = new Map<string, PropertyDescriptor | undefined>();
 	for (const [key, value] of Object.entries({
 		React, window: dom.window, document: dom.document, CustomEvent: dom.window.CustomEvent,
-		navigator: { userAgent: "", platform: "", mediaDevices: { getUserMedia: async () => {
+		navigator: { userAgent: "", platform: "", mediaDevices: { getUserMedia: async (constraints?: unknown) => {
 			state.captures++;
+			state.micCalls.push(constraints);
+			if (state.micErrors.length) throw state.micErrors.shift();
 			if (state.nextMic) return state.nextMic;
 			return { getTracks: () => [{ stop() { state.stops++; } }] };
 		} } },
@@ -160,6 +166,25 @@ async function fixture(language: "pl" | "en" = "pl", delayedRead?: Promise<Respo
 }
 
 afterEach(async () => { await dispose?.(); restore?.(); dispose = undefined; restore = undefined; });
+
+// First audio-graph test in this file: the module-level graph/cache are still
+// empty, so a rejected addModule can be observed and its cache reset retried.
+test("audio worklet load failure is phase-tagged and next start retries addModule", async () => {
+	const f = await fixture(); f.state.record.dictation = { engine: "parakeet" };
+	let calls = 0;
+	AudioGraph.addModuleImpl = async () => { calls++; if (calls === 1) throw Object.assign(new Error("worklet boom"), { name: "AbortError" }); };
+	await f.mount();
+	await act(async () => { f.dictation.toggle(); });
+	assert.equal(calls, 1);
+	assert.equal(f.dictation.phase, "idle");
+	assert.match(f.dictation.error!, /Audio worklet/);
+	assert.match(f.dictation.error!, /AbortError/);
+	assert.match(f.dictation.error!, /worklet boom/);
+	await act(async () => { f.dictation.toggle(); });
+	assert.equal(calls, 2);
+	assert.equal(f.dictation.phase, "recording");
+	await act(async () => { f.dictation.cancel(); });
+});
 
 for (const engine of ["parakeet", "custom", "openai", "groq"] as const) {
 	test(`${engine}: one batch, drained tail, immutable engine and original destination`, async () => {
@@ -506,4 +531,46 @@ test("microphone permission resolving after unmount immediately stops the late s
 	assert.equal(f.state.stops, 1);
 	assert.equal(Socket.all.length, 0);
 	assert.equal(isDictationActive(), false);
+});
+
+test("microphone NotFoundError retries once with bare constraints and records", async () => {
+	const f = await fixture(); f.state.record.dictation = { engine: "parakeet" };
+	f.state.micErrors = [{ name: "NotFoundError", message: "The object can not be found here." }];
+	await f.mount();
+	await act(async () => { f.dictation.toggle(); });
+	assert.equal(f.state.micCalls.length, 2);
+	assert.deepEqual(f.state.micCalls[0], { audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+	assert.deepEqual(f.state.micCalls[1], { audio: true });
+	assert.equal(f.dictation.phase, "recording");
+	await act(async () => { f.dictation.cancel(); });
+});
+
+test("microphone failing twice surfaces phase and name guidance, not the bare legacy string", async () => {
+	const f = await fixture(); f.state.record.dictation = { engine: "parakeet" };
+	f.state.micErrors = [
+		{ name: "NotFoundError", message: "The object can not be found here." },
+		{ name: "NotFoundError", message: "The object can not be found here." },
+	];
+	await f.mount();
+	await act(async () => { f.dictation.toggle(); });
+	assert.equal(f.state.micCalls.length, 2);
+	assert.deepEqual(f.state.micCalls[1], { audio: true });
+	assert.equal(f.dictation.phase, "idle");
+	assert.notEqual(f.dictation.error, "The object can not be found here.");
+	assert.match(f.dictation.error!, /Microphone/);
+	assert.match(f.dictation.error!, /NotFoundError/);
+	assert.match(f.dictation.error!, /[Nn]o microphone found/);
+	assert.match(f.dictation.error!, /system microphone permission/);
+});
+
+test("microphone NotAllowedError still maps to permission denied without a bare retry", async () => {
+	const f = await fixture(); f.state.record.dictation = { engine: "parakeet" };
+	f.state.micErrors = [{ name: "NotAllowedError", message: "denied by caller" }];
+	await f.mount();
+	await act(async () => { f.dictation.toggle(); });
+	assert.equal(f.state.micCalls.length, 1);
+	assert.equal(f.dictation.phase, "idle");
+	assert.match(f.dictation.error!, /Microphone/);
+	assert.match(f.dictation.error!, /permission denied/);
+	assert.match(f.dictation.error!, /NotAllowedError/);
 });
