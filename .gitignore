@@ -23,9 +23,19 @@ dist/
 
 # dev auth/keys store (auth-keys wave): repo-root auth.json — secrets never committed
 auth.json
-chatgpt-credentials.json*
-github-copilot-credentials.json*
-xai-credentials.json*
+auth.json*
+*-credentials.json*
+*.tmp-*
+
+# Docker/local deployment secrets and artifacts (fork guardrails, public repo)
+docker-compose.override.yml
+docker-compose.override.yaml
+compose.override.yml
+compose.override.yaml
+*.tar
+*.tar.gz
+learnharness-backup/
+.cloudflared/
 
 # dev-fresh launcher scratch (fresh-user sim): disposable per launch
 .fresh-data/
