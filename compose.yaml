@@ -1,0 +1,76 @@
+# LearnHarness behind a Cloudflare Tunnel. Neither service publishes a
+# host port: the app is reachable only from the tunnel sidecar over the
+# dedicated network, at http://app:3000 (the tunnel ingress configured
+# in Cloudflare must use that address, not localhost).
+#
+# Settings come from the gitignored .env beside this file (see
+# .env.example). Compose reads .env automatically for interpolation;
+# shell variables take precedence over it.
+#
+# Dev: `docker compose up --build` builds ./Dockerfile as learnharness:local.
+# Deploy: drop the build: section and pin image: to a tested digest
+# (learnharness@sha256:<digest>) instead of the mutable local tag.
+
+name: learnharness
+
+services:
+  app:
+    # Dev only; deploy uses a pinned image (see header comment).
+    build: .
+    image: learnharness:local
+    init: true
+    restart: unless-stopped
+    environment:
+      # Non-private defaults only; real host names belong in .env.
+      LH_ALLOWED_HOSTS: ${LH_ALLOWED_HOSTS:-localhost}
+      LH_DATA_DIR: ${LH_DATA_DIR:-/var/lib/learnharness/data}
+      LH_AUTH_FILE: ${LH_AUTH_FILE:-/var/lib/learnharness/auth.json}
+      CHROME_PATH: ${CHROME_PATH:-/usr/bin/chromium}
+      TZ: ${TZ:-UTC}
+    volumes:
+      # Chats, graph, settings and saved keys. Survives rebuilds and
+      # `docker compose down`; `docker compose down -v` deletes it.
+      - data:/var/lib/learnharness
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
+    # No mem_limit/cpu cap yet: measure real usage first, then pin limits.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - learn-net
+
+  cloudflared:
+    # Deploy: pin to a tested major tag or digest; floating :latest can
+    # change tunnel behaviour underneath a running deployment.
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    environment:
+      # Required: config fails fast when unset/empty. Never hardcode a
+      # literal token here (it would land in git and `docker inspect`).
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?set-CLOUDFLARE_TUNNEL_TOKEN-in-.env}
+    command: ["tunnel", "--no-autoupdate", "run"]
+    depends_on:
+      - app
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - learn-net
+
+volumes:
+  data:
+
+networks:
+  learn-net:
+    name: learnharness-net
