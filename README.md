@@ -16,6 +16,12 @@
   <a href="https://discord.gg/5tCHHQEB2e">Discord</a>
 </p>
 
+> **About this fork**
+>
+> This is a fork of [amosblomqvist/learnharness](https://github.com/amosblomqvist/learnharness) whose sole purpose is running LearnHarness as a **Docker container web app** (for example behind a Cloudflare Tunnel), so the same upstream features are reachable from a browser on any device.
+>
+> **No extra features are added.** Changes are limited to the modifications needed to make the upstream app work in that deployment: Docker packaging (adapted from upstream PR #1106), the PWA manifest (upstream PR #737), remote-browser ChatGPT sign-in paste-back (atoms from upstream PR #257), dictation error reporting, and secret-file ignore guardrails. Everything else — teaching, practice, knowledge graph, providers, plugins — is upstream LearnHarness unchanged. This fork's `main` periodically syncs upstream; for the original desktop apps and releases, use the upstream repository.
+
 LearnHarness uses AI agents to plan and teach lessons from your current understanding to your goal. It builds a detailed picture of what you understand and how you reason. That picture is updated as you learn.
 
 Instead of just giving you an explanation, it uses your answers and thinking to decide what you need next. Teaching builds understanding one reasoning step at a time. Practice makes it usable. A persistent knowledge graph carries it across sessions.
@@ -65,6 +71,15 @@ All three platforms support in-app updates.
 - **Inspectable behavior.** System prompts are visible and editable. The app is open source under the AGPL-3.0 license.
 
 ## Development and support
+
+Docker (this fork):
+
+```bash
+cp .env.example .env   # set LH_ALLOWED_HOSTS and your tunnel token; never commit .env
+docker compose up -d --build
+```
+
+The app publishes no host port; reach it through the tunnel sidecar (ingress to `http://app:3000`). Verify a built image with `./scripts/smoke-docker.sh`.
 
 ```bash
 npm ci
