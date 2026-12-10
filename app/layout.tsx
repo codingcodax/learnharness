@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { JetBrains_Mono, Source_Sans_3 } from "next/font/google";
 import { connection } from "next/server";
 import "katex/dist/katex.min.css";
@@ -27,6 +27,17 @@ export const metadata: Metadata = {
 	applicationName: "Learning Harness",
 	icons: { icon: "/icons/icon-192.png", apple: "/icons/apple-touch-icon.png" },
 	appleWebApp: { capable: true, title: "Learning Harness", statusBarStyle: "default" },
+};
+
+export const viewport: Viewport = {
+	width: "device-width",
+	initialScale: 1,
+	viewportFit: "cover",
+	interactiveWidget: "resizes-content",
+	themeColor: [
+		{ media: "(prefers-color-scheme: dark)", color: "#141414" },
+		{ media: "(prefers-color-scheme: light)", color: "#fafafa" },
+	],
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
