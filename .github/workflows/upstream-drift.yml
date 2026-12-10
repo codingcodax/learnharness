@@ -1,0 +1,65 @@
+name: Upstream drift
+
+on:
+  schedule:
+    - cron: '17 14 * * 1'
+  workflow_dispatch:
+    inputs:
+      through_sha:
+        description: Pin report through this upstream SHA (empty = upstream tip)
+        required: false
+        type: string
+      fork_branch:
+        description: Fork branch to compare
+        required: false
+        default: main
+        type: string
+      upstream_branch:
+        description: Upstream branch to compare
+        required: false
+        default: main
+        type: string
+      focus:
+        description: Optional focus text included in the report
+        required: false
+        type: string
+      dry_run:
+        description: Compute only, publish nothing
+        required: false
+        default: false
+        type: boolean
+      force_create:
+        description: Force create/refresh a report (manual only, never cron)
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: upstream-drift
+  cancel-in-progress: false
+
+jobs:
+  upstream-drift:
+    if: github.repository == 'codingcodax/learnharness'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Upstream drift
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORK_BRANCH: ${{ inputs.fork_branch }}
+          UPSTREAM_BRANCH: ${{ inputs.upstream_branch }}
+          THROUGH_SHA: ${{ inputs.through_sha }}
+          FOCUS: ${{ inputs.focus }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          FORCE_CREATE: ${{ inputs.force_create }}
+          LH_UPSTREAM_DRIFT_PUBLISH: "1"
+        run: bash scripts/upstream-drift.sh run
