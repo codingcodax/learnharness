@@ -1,8 +1,6 @@
 name: Upstream drift
 
 on:
-  schedule:
-    - cron: '17 14 * * 1'
   workflow_dispatch:
     inputs:
       through_sha:
