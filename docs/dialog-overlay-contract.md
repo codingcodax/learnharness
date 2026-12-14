@@ -14,7 +14,9 @@ surface background; the default `"dimmed"` uses the native translucent/blurred p
 Native Plan and expanded diagram/figure/image covers use the same host frame and corner
 close control. Plan's headerless canvas fills the cover edge to edge. The corner close,
 pan/zoom hint, and zoom controls float above it without reducing the fit area. Click the
-corner X or press Escape to dismiss Plan; clicking or dragging the canvas does not.
+corner X or press Escape to dismiss Plan. Activating a linked node closes the live Plan
+and jumps to its teaching passage; otherwise, clicking or dragging the canvas does not
+close it. Frozen Plan blocks do not link to passages.
 Expanded diagram/figure/image covers use an edge-to-edge canvas with no visible heading;
 the close, pan/zoom hint, and zoom controls float above it. The X and Escape dismiss
 these covers; clicking or dragging the canvas does not. The corner
@@ -71,6 +73,8 @@ Modal focus scopes do not add boundary looping. Covered fields and thinking cont
 cannot receive these actions. Native-default prevention does not suppress target handlers.
 Browse community plugins has its own Tab/Shift+Tab cycle over eligible local controls,
 including Search, the sort dropdown trigger, and visible actions in the list and details.
+The list header cycle follows its visual order: Search, Sort, and Close or Back on one
+row when wide; Search and Close or Back on the first row, then full-width Sort when narrow.
 When the sort dropdown is open, arrows navigate the menu and Escape returns focus to
 its trigger without closing Browse. Tab and Shift+Tab close the sort menu and continue
 the cycle from the trigger. Other shared settings dropdowns close on Tab or Shift+Tab

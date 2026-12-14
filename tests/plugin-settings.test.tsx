@@ -10,11 +10,16 @@ import { createPluginWindowOwner, PluginsProvider } from "../components/plugins.
 import { ServerEventsProvider } from "../components/server-events.tsx";
 import { SettingsDialogBody, SettingsDialogProvider } from "../components/settings/settings-dialog.tsx";
 import { CatalogOperationStatus } from "../components/settings/community-plugin-browser.tsx";
+import { PluginSidebarActions } from "../components/plugin-chrome.tsx";
+import flashcardsManifest from "../plugins/flashcards/manifest.json";
+import { activate as activateFlashcards } from "../plugins/flashcards/src/main.js";
 import type { CommunityOffer, PluginFrontendModule, PluginInfo } from "../src/core/index.ts";
+import { parsePluginManifestStructure } from "../src/core/plugins.ts";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { installModalDom } from "./modal-dom.ts";
 import { chooseDropdown, dropdownMenu } from "./helpers/dropdown.ts";
 import { waitForPluginIcon } from "./helpers/plugin-icon.ts";
+import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
 
 function info(id: string, enabled = true): PluginInfo {
 	return { id, origin: id === "schema" ? "core" : "community", enabled, status: enabled ? "active" : "disabled", revision: "one", manifest: {
@@ -28,6 +33,32 @@ it("catalog completion is reflected in plugin controls instead of a success bann
 	assert.equal(renderToStaticMarkup(<CatalogOperationStatus operation={{ id: "fixture", phase: "success", message: "Installed" }} />), "");
 	assert.match(renderToStaticMarkup(<CatalogOperationStatus operation={{ id: "fixture", phase: "pending", message: "Installing" }} />), /role="status"[^>]*>Installing/);
 	assert.match(renderToStaticMarkup(<CatalogOperationStatus operation={{ id: "fixture", phase: "error", message: "Failed" }} />), /role="alert"[^>]*>Failed/);
+});
+
+it("Flashcards uses its sidebar glyph in both Core Settings identity slots", async () => {
+	const flashcards: PluginInfo = { ...info("flashcards"), origin: "core", manifest: parsePluginManifestStructure(flashcardsManifest, "flashcards") };
+	const f = await mountPluginChrome({ activate: activateFlashcards }, <>
+		<PluginSidebarActions><button>Teaching</button><button>Practice</button></PluginSidebarActions>
+		<SettingsDialogBody initialSection="core-plugins" onClose={() => {}} />
+	</>, {
+		pathname: "/",
+		fetch: async () => Response.json({ settings: null }),
+		catalogFetch: async () => Response.json({ plugins: [flashcards], directory: "/in-memory-plugins" }),
+	});
+	try {
+		const sidebar = f.document.querySelector('[data-plugin-action="flashcards/open-sidebar"]')!;
+		assert.equal(sidebar.getAttribute("aria-label"), "Flashcards");
+		const glyph = sidebar.querySelector("svg")!;
+		assert.equal(glyph.getAttribute("aria-hidden"), "true");
+		assert.equal(glyph.querySelector("rect")?.getAttribute("rx"), "2", "the existing stacked-card glyph is still in the sidebar");
+		for (const [selector, size] of [["plugin-flashcards", "size-4"], ["settings-nav-plugin:flashcards", "size-3.5"]] as const) {
+			const entry = f.document.querySelector(`[data-testid="${selector}"]`)!;
+			assert.ok(entry.textContent?.includes("Flashcards"));
+			const identity = entry.querySelector("svg")!;
+			assert.equal(identity.outerHTML, glyph.outerHTML, selector);
+			assert.ok(identity.parentElement?.classList.contains(size), selector);
+		}
+	} finally { await f.close(); }
 });
 
 it("dedicated plugin settings pages cover schema/custom/empty/loading/error, deep links, and removal", async t => {
@@ -205,7 +236,51 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		const detailHeader = `${dialog} [data-testid="community-plugin-detail-header"]`;
 		const detailScroll = `${dialog} [data-testid="community-plugin-detail-scroll"]`;
 		const credit = `${dialog} [data-testid="community-plugin-credit"]`;
-		assert.ok(document.querySelector(`${listHeader} [aria-label="Close Browse"]`));
+		await t.test("Browse header moves Close or Back beside Search in compact layout and cycles in visual order", async () => {
+			const header = document.querySelector(listHeader)!;
+			const input = document.querySelector<HTMLInputElement>(search)!;
+			const trigger = sortTrigger();
+			assert.ok(!input.parentElement?.classList.contains("col-span-2"), "Search leaves room for the action on the first compact row");
+			for (const rule of ["order-last", "col-span-2", "@xs/catalog-list:order-none", "@xs/catalog-list:col-span-1"]) {
+				assert.ok(trigger.classList.contains(rule), `sort placement owns its responsive rule: ${rule}`);
+			}
+			const popular = `${dialog} [aria-label="Open Popular"]`;
+			const originalStyle = globalThis.getComputedStyle;
+			let compact = false;
+			// The DOM harness has no layout engine. Model the computed grid order
+			// at the two sizes above; the browser check covers their real geometry.
+			globalThis.getComputedStyle = (element, pseudo) => {
+				const style = originalStyle(element, pseudo);
+				return element === trigger ? Object.assign(style, { order: compact ? "9999" : "0" }) : style;
+			};
+			try {
+				for (const label of ["Close Browse", "Back to catalog"]) {
+					if (label === "Back to catalog") await click(popular);
+					const action = header.querySelector(`[aria-label="${label}"]`);
+					assert.ok(action && header.lastElementChild === action, "the wide grid keeps its trailing action");
+					for (compact of [false, true]) {
+						const [second, third]: [Element, Element] = compact ? [action, trigger] : [trigger, action];
+						input.focus();
+						await key("Tab"); assert.equal(document.activeElement, second);
+						await key("Tab"); assert.equal(document.activeElement, third);
+						await key("Tab", true); assert.equal(document.activeElement, second);
+						await key("Tab", true); assert.equal(document.activeElement, input);
+					}
+					trigger.focus();
+					await key("ArrowDown");
+					assert.ok(dropdownMenu(trigger));
+					await key("Tab"); assert.equal(document.activeElement, document.querySelector(popular), "menu Tab continues from the full-width sort row to the first card");
+					trigger.focus();
+					await key("ArrowDown");
+					await key("Tab", true); assert.equal(document.activeElement, action, "menu Shift+Tab returns to the preceding visual action");
+				}
+				await click(`${listHeader} [aria-label="Back to catalog"]`);
+				assert.equal(document.activeElement, document.querySelector(popular));
+			} finally {
+				globalThis.getComputedStyle = originalStyle;
+				input.focus();
+			}
+		});
 		assert.ok(document.querySelector(credit)?.classList.contains("mt-auto"));
 		const byDownload = ["Popular", "Synthetic", "One download", "ZZ Backend", "ZZ Backend", "Alpha unknown", "ZZZ Managed"];
 		assert.equal(sortTrigger().firstElementChild?.textContent, "Most downloaded");
