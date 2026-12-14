@@ -76,10 +76,10 @@ describe("responsive chrome markup (desktop intact + narrow/coarse overrides)", 
 		assert.ok(nav.classList.contains("narrow:flex-row"));
 	});
 
-	it("SideThreadPanel becomes a full-screen sheet below 640px while keeping w-[22rem] on desktop", () => {
+	it("SideThreadPanel becomes a full-screen sheet below 640px while keeping the upstream flex-1 panel on desktop", () => {
 		const doc = render(<SideThreadPanel><p>Side</p></SideThreadPanel>);
 		const panel = doc.querySelector('[data-testid="side-thread-panel"]')!;
-		assert.ok(panel.classList.contains("w-[22rem]"));
+		assert.ok(panel.classList.contains("flex-1"));
 		assert.ok(panel.classList.contains("narrow:fixed"));
 		assert.ok(panel.classList.contains("narrow:w-screen"));
 	});
