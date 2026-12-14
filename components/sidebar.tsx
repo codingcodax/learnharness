@@ -62,7 +62,8 @@ const STORAGE_KEY = "lh:sidebar-open";
 import type { ChatGPTControlBridge, NativeSubscriptionControlBridge } from "@/src/core";
 import type { UpdateState } from "@/components/settings/update-settings.tsx";
 import { FilePathDropZone } from "@/components/file-path-drop-zone";
-const SIDEBAR_AUTOCLOSE = 928;
+import type { DesktopUIPreferences } from "@/components/ui-preferences";
+export const SIDEBAR_AUTOCLOSE = 928;
 /** Phone/narrow-browser drawer breakpoint — matches `@custom-variant narrow` (40rem / 640px). */
 export const MOBILE_SIDEBAR_BREAKPOINT = 640;
 
@@ -81,12 +82,15 @@ declare global {
 			chooseAttachmentFolder?: () => Promise<string | null>;
 			/** Open only the app-owned community plugins directory. */
 			openPluginsFolder?: () => Promise<void>;
+			/** Host-owned device UI preferences. Not a plugin API. */
+			uiPreferences?: DesktopUIPreferences;
 			/** External Next desktop-dev uses the server's web connections. */
 			subscriptionTransport?: "desktop" | "web";
 			openSubscriptionBrowser?: (action: string) => Promise<void>;
 			chatgpt?: ChatGPTControlBridge;
 			subscriptions?: NativeSubscriptionControlBridge;
-			expandWindow: () => void;
+			/** Optional minimum viewport width in CSS pixels; no argument keeps the sidebar behavior. */
+			expandWindow: (minimumCssWidth?: number) => void;
 			/** Native chrome follows the active theme (theme wave): main sets
 			 *  themeSource and repaints the window background / overlay. */
 			setAppearance?: (a: { mode: ThemeMode; background: string }) => void;
@@ -106,8 +110,9 @@ declare global {
 	}
 }
 
-const SidebarContext = createContext<{ open: boolean; mobile: boolean; close: () => void; toggle: () => void }>({
+const SidebarContext = createContext<{ open: boolean; requestedOpen: boolean; mobile: boolean; close: () => void; toggle: () => void }>({
 	open: false,
+	requestedOpen: false,
 	mobile: false,
 	close: () => {},
 	toggle: () => {},
@@ -231,7 +236,7 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 	const effectiveOpen = mobile ? mobileOpen : (open && !narrow);
 
 	return (
-		<SidebarContext.Provider value={{ open: effectiveOpen, mobile, close, toggle }}>
+		<SidebarContext.Provider value={{ open: effectiveOpen, requestedOpen: open, mobile, close, toggle }}>
 			{/* transitions gated on mount: no slide-in flash on page load */}
 			<div className={cn("flex h-dvh", mounted && "[&_.sidebar-motion]:transition-[width,margin,opacity]")}>{children}</div>
 		</SidebarContext.Provider>

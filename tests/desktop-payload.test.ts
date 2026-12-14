@@ -12,6 +12,7 @@ import { seedAuthoringReferenceFixture } from "./helpers/plugin-authoring-fixtur
 const source = fs.readFileSync(new URL("../scripts/build-server.mjs", import.meta.url), "utf8");
 const STANDALONE = path.join(".next", "standalone");
 const PROMPT = path.join("src", "agent", "system-prompt.md");
+const SESSION_QUERY_ASSETS = ["src/server/session-query/worker.cjs", "src/server/session-query/sqlite.cjs"];
 const NATIVE_VARIANT = `${process.platform}-${process.arch}${process.platform === "win32" ? "-msvc" : process.platform === "linux" ? "-gnu" : ""}`;
 const CANVAS_BINARY = `node_modules/@napi-rs/canvas-${NATIVE_VARIANT}/skia.${NATIVE_VARIANT}.node`;
 const RESVG_BINARY = `node_modules/@resvg/resvg-js-${NATIVE_VARIANT}/resvgjs.${NATIVE_VARIANT}.node`;
@@ -46,6 +47,7 @@ function withPayload(test: (fixture: {
 		write("core-plugins.json", fs.readFileSync(new URL("../core-plugins.json", import.meta.url), "utf8"));
 		write("scripts/build-core-plugins.mjs", fs.readFileSync(new URL("../scripts/build-core-plugins.mjs", import.meta.url), "utf8"));
 		write("src/core/plugins.ts", fs.readFileSync(new URL("../src/core/plugins.ts", import.meta.url), "utf8"));
+		write("src/core/plugin-icon.ts", fs.readFileSync(new URL("../src/core/plugin-icon.ts", import.meta.url), "utf8"));
 		for (const id of JSON.parse(fs.readFileSync(new URL("../core-plugins.json", import.meta.url), "utf8")) as string[]) {
 			write(`core-plugins/${id}/manifest.json`, JSON.stringify({ apiVersion: 1, id, name: id, version: "1.0.0", minAppVersion: "0.4.1", main: "main.js" }));
 			write(`core-plugins/${id}/main.js`, "export function activate() {};");
@@ -90,6 +92,7 @@ function withPayload(test: (fixture: {
 			...["package.json", "index.js", "js-binding.js", "geometry.js", "load-image.js"].map((name) => `node_modules/@napi-rs/canvas/${name}`),
 			...["package.json", "index.js", "js-binding.js"].map((name) => `node_modules/@resvg/resvg-js/${name}`),
 			"src/agent/image-processing/LICENSE",
+			...SESSION_QUERY_ASSETS,
 			...["package.json", "photon_rs.js", "photon_rs_bg.wasm"].map((name) => `node_modules/@silvia-odwyer/photon-node/${name}`),
 			...["load", "github-copilot", "xai", "device-code", "trusted-url"].map((name) => `node_modules/@earendil-works/pi-ai/dist/auth/oauth/${name}.js`),
 			"node_modules/@earendil-works/pi-ai/dist/utils/sleep.js",
@@ -336,6 +339,7 @@ describe("desktop standalone payload", () => {
 			...["jbig2.wasm", "openjpeg.wasm", "qcms_bg.wasm"].map((file) => `node_modules/pdfjs-dist/wasm/${file}`),
 			"node_modules/pdfjs-dist/standard_fonts/FoxitFixed.pfb",
 			"src/agent/image-processing/learner-image-worker.mjs",
+			...SESSION_QUERY_ASSETS,
 			"node_modules/@silvia-odwyer/photon-node/photon_rs_bg.wasm",
 			"node_modules/@earendil-works/pi-ai/dist/providers/data/google.json",
 			CANVAS_BINARY,
