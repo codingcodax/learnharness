@@ -11,6 +11,7 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import puppeteer from "puppeteer-core";
 import { stopOwnedSmokeServer } from "./lib/owned-smoke-lifetime.mjs";
+import { checkNarrowComposer } from "./lib/narrow-composer-smoke.mjs";
 
 const loopback = "127.0.0.1";
 const model = "scroll-fixture";
@@ -206,6 +207,11 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 		await request(base, "/api/settings/graph", "PUT", { enabled: false, rendering: false });
 		browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
 			env: childEnv, userDataDir: path.join(home, "browser"), headless: true, args: ["--disable-background-networking", "--disable-sync", "--no-first-run", "--disable-default-apps"] });
+		await t.test("narrow composer controls", async child => {
+			try { await checkNarrowComposer({ browser, base, data, request, child, customModel: model, quiz }); }
+			finally { await request(base, "/api/settings/appearance", "PUT", {}); }
+		});
+		if (process.env.LH_SCROLL_SMOKE_CASE === "narrow-composer") return;
 		await t.test("plan marginalia stays inside the log on resize and still opens the plan", async child => {
 			const id = "chat_scroll_plan";
 			const tree = { nodes: [{ id: "a", title: "Short paths" }, { id: "b", title: "Vector spaces" }], edges: [{ from: "a", to: "b" }], version: 1 };
@@ -670,8 +676,8 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				const [top, middle, bottom] = await Promise.all([rect(speaker), rect(copy), rect(tallSide)]);
 				assert.equal(top.x, middle.x);
 				assert.equal(middle.x, bottom.x);
-				assert.equal(top.bottom, middle.top);
-				assert.equal(middle.bottom, bottom.top);
+				assert.equal(middle.top - top.bottom, 2, "the first pair has a 2px vertical gap");
+				assert.equal(bottom.top - middle.bottom, 2, "the second pair has a 2px vertical gap");
 				assert.ok(Math.abs(bottom.bottom - beforeTall.bottom) <= 0.5, "the full stack ends at the bottom of its entry");
 				assert.deepEqual(await rect(tallRow), beforeTall);
 				assert.equal(await page.$(actionTrigger(tallSide)), null);
@@ -963,8 +969,9 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					const rows = await page.evaluate(async () => {
 						await document.fonts.ready;
 						return Promise.all(Array.from(document.querySelectorAll('[data-testid="reading-thinking-block"]'), async reading => {
-							const divider = reading.previousElementSibling;
-							const spacer = reading.nextElementSibling;
+							const entry = reading.closest(".lh-transcript-action-entry");
+							const divider = entry?.previousElementSibling;
+							const spacer = entry?.nextElementSibling;
 							const card = spacer?.nextElementSibling?.querySelector('[data-testid="answered-card"], [data-testid="plugin-question-answered"]');
 							if (!divider || !card) return null;
 							await Promise.allSettled([reading, card].flatMap(node => node.getAnimations().map(anim => anim.finished)));
