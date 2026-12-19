@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { renderToString } from "react-dom/server";
+import { parseHTML } from "linkedom";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime.js";
 import { Chat } from "../components/chat.tsx";
@@ -180,12 +181,12 @@ describe("chat server render (React development build)", () => {
 		});
 	}
 
-	it("keeps dividers by prose but not between three consecutive plain tool steps", () => {
+	it("ends a prose run with one rule before the tools, not after them", () => {
 		const tools = ["query_sessions", "grep_sessions", "read"];
 		const html = renderChat([
 			prose("intro", "fixture prose before"), ...tools.flatMap(toolStep), prose("lesson", "fixture prose after"),
 		]);
-		assert.deepEqual(stepsInOrder(html), ["fixture prose before", "transcript-prose-rule", ...tools, "transcript-prose-rule", "fixture prose after"]);
+		assert.deepEqual(stepsInOrder(html), ["fixture prose before", "transcript-prose-rule", ...tools, "fixture prose after"]);
 		for (const tool of tools) assert.ok(html.includes(`id="${messageAnchorId(tool)}"`), `step anchor for ${tool}`);
 	});
 
@@ -213,18 +214,34 @@ describe("chat server render (React development build)", () => {
 			], "toolUse"), ...toolStep("grep"),
 			assistant("think-again", [{ type: "thinking", thinking: "More thinking after the tools" }]),
 		]);
-		assert.deepEqual(stepsInOrder(html), ["AGENT’S THINKING", "transcript-prose-rule", "fixture prose before", "transcript-prose-rule", "read", "ls", "grep", "AGENT’S THINKING"]);
+		assert.deepEqual(stepsInOrder(html), ["AGENT’S THINKING", "fixture prose before", "transcript-prose-rule", "read", "ls", "grep", "AGENT’S THINKING"]);
 		assert.match(html, /visible\.txt/);
 	});
 
-	it("does not add rules at learner bands, labeled cuts, or between question cards", () => {
+	it("ends tutor prose before a learner band unless a labeled cut already marks the handoff", () => {
 		const user = { id: "learner", role: "user", timestamp: 1, content: "Keep going." } as const;
 		const cut = newCompactionMarker("Not visible", { firstKeptMessageId: user.id, tokensBefore: 2000, at: "fixture" });
 		const question = (id: string) => [assistant(id, [{ type: "toolCall", id, name: "ask_user_question", arguments: { question: "Why?" } }], "toolUse"),
 			newAnswerResult(id, "ask_user_question", { kind: "ask", questionText: "Why?", text: "An answer", answers: [], dontKnow: false, answeredAt: "fixture" })];
 		const html = renderChat([prose("intro", "fixture prose before"), user, prose("lesson", "fixture prose after"), ...question("q1"), ...question("q2")]);
-		assert.deepEqual(stepsInOrder(html), ["fixture prose before", "user-message", "fixture prose after", "transcript-prose-rule", "answered-card", "answered-card"]);
+		assert.deepEqual(stepsInOrder(html), ["fixture prose before", "transcript-prose-rule", "user-message", "fixture prose after", "transcript-prose-rule", "answered-card", "answered-card"]);
 		assert.deepEqual(stepsInOrder(renderChat([prose("intro", "fixture prose before"), user, cut])), ["fixture prose before", "compaction-cut-divider", "user-message", "compaction-divider"]);
+	});
+
+	it("places saved reading thinking in the learner run and keeps answer thinking in the native card", () => {
+		const learner = { id: "learner", role: "user", timestamp: 1, content: "Keep going." } as const;
+		const question = assistant("question", [{ type: "toolCall", id: "call", name: "ask_user_question", arguments: { question: "Why?" } }], "toolUse");
+		const answer = newAnswerResult("call", "ask_user_question", { kind: "ask", questionText: "Why?", text: "My answer", readingThinking: "My reading thought", thinking: "My answer thought", answers: [], dontKnow: false, answeredAt: "fixture" });
+		const { document } = parseHTML(renderChat([learner, question, answer]));
+		const reading = document.querySelector('[data-testid="reading-thinking-block"]')!;
+		assert.match(reading.textContent, /My reading thought/);
+		assert.equal(reading.querySelector("button")?.getAttribute("aria-expanded"), "true");
+		assert.equal(reading.previousElementSibling?.className, "lh-transcript-space", "another learner entry starts a compact seam");
+		assert.equal(reading.nextElementSibling?.className, "lh-transcript-space lh-transcript-space-change");
+		const card = document.querySelector('[data-testid="answered-card"]')!;
+		assert.equal(reading.nextElementSibling?.nextElementSibling, card.parentElement);
+		assert.match(card.querySelector('[data-testid="your-thinking"]')?.textContent ?? "", /My answer thought/);
+		assert.ok(card.parentElement?.querySelector('[data-side-segment-id="question"]'), "the card, not the reading row, owns the segment action");
 	});
 
 	it("keeps a READ between thinking disclosures even across provider steps", () => {
@@ -241,8 +258,15 @@ describe("chat server render (React development build)", () => {
 		assert.deepEqual(stepsInOrder(html), ["fixture prose before", "transcript-prose-rule", "phase-divider-plan", "fixture prose after", "phase-divider-teach", "answered-card"]);
 	});
 
-	it("keeps a sub-agent return in flow between the surrounding prose passages", () => {
+	it("gives a sub-agent return one leading rule, not a sandwich", () => {
 		const html = renderChat([prose("intro", "fixture prose before"), buildSubagentSteer(researchJob, researchFinished), prose("lesson", "fixture prose after")]);
-		assert.deepEqual(stepsInOrder(html), ["fixture prose before", "transcript-prose-rule", "research-complete-badge", "transcript-prose-rule", "fixture prose after"]);
+		assert.deepEqual(stepsInOrder(html), ["fixture prose before", "transcript-prose-rule", "research-complete-badge", "fixture prose after"]);
+	});
+
+	it("reads ordinary text and send_to_user output as one prose run, without a trailing rule", () => {
+		const sentProse = assistant("output", [{ type: "toolCall", id: "send", name: "send_to_user", arguments: { message: "fixture prose after" } }], "toolUse");
+		const html = renderChat([prose("intro", "fixture prose before"), sentProse, prose("continuation", "Still the lesson.")]);
+		assert.deepEqual(stepsInOrder(html), ["fixture prose before", "fixture prose after"]);
+		assert.ok(html.includes(`id="${messageAnchorId(sentProse.id)}"`));
 	});
 });
